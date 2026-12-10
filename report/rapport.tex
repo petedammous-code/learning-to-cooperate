@@ -1,0 +1,496 @@
+% Compilation : xelatex (deux passes). Les figures sont produites par figures.py.
+\documentclass[11pt,a4paper]{article}
+\usepackage[a4paper,margin=2.45cm,top=2.4cm,bottom=2.6cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{unicode-math}
+\setmainfont{Latin Modern Roman}
+\setmathfont{Latin Modern Math}
+\usepackage{polyglossia}
+\setdefaultlanguage{french}
+\usepackage{graphicx,booktabs,array,caption,subcaption,float}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[hidelinks,pdftitle={Apprendre à coopérer : du bandit à deux bras au dilemme du prisonnier répété},pdfauthor={Pierre Dammous}]{hyperref}
+
+\gappto\captionsfrench{\renewcommand\figurename{Figure}\renewcommand\tablename{Tableau}\renewcommand\refname{Références}}
+\captionsetup{font=small,labelfont=bf,labelsep=period,skip=5pt}
+\setlist{itemsep=1pt,topsep=3pt,parsep=1pt}
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\itshape Apprendre à coopérer}
+\fancyhead[R]{\small\itshape Pierre Dammous}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{3pt plus 1pt}
+\setlength{\parindent}{1.2em}
+\frenchspacing
+
+\newtheoremstyle{sobre}{6pt}{6pt}{\itshape}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{sobre}
+\newtheorem{proposition}{Proposition}
+\newtheoremstyle{sobredroit}{6pt}{6pt}{}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{sobredroit}
+\newtheorem{remarque}{Remarque}
+\newtheorem{theoreme}{Théorème}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\PP}{\mathbb{P}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Pie}{\mathrm{Pi}}\newcommand{\Fe}{\mathrm{Fe}}\newcommand{\Ci}{\mathrm{Ci}}
+
+\begin{document}
+\thispagestyle{empty}
+\begin{center}
+{\LARGE\bfseries Apprendre à coopérer\par}
+\vspace{0.25cm}
+{\Large Du bandit à deux bras au dilemme du prisonnier répété\par}
+\vspace{0.6cm}
+{\large Pierre Dammous}\\[0.1cm]
+{\small Novembre 2026}
+\end{center}
+\vspace{0.5cm}
+
+\begin{center}
+\begin{minipage}{0.88\textwidth}
+\small
+\textbf{Résumé.} Ce travail étudie deux algorithmes d'apprentissage par essais et erreurs : l'$\eps$-exploration pour le bandit à deux bras, puis un joueur de Pierre-Feuille-Ciseaux qui estime le comportement de son adversaire et lui oppose la meilleure réponse. Nous reprenons ces deux problèmes, puis nous posons la question qui a guidé notre travail personnel : que devient le second algorithme dans un jeu qui n'est plus à somme nulle ? Sur le dilemme du prisonnier répété, nous montrons qu'il échoue, parce qu'il ne maximise que son gain immédiat et trahit donc à chaque tour. Nous le remplaçons par un agent de Q-learning, qui tient compte des gains futurs. Contre la stratégie \emph{tit-for-tat}, nous calculons la politique optimale en fonction du facteur d'actualisation $\gamma$ (trahir si $\gamma<1/4$, alterner si $1/4<\gamma<2/3$, coopérer au-delà) et la simulation retrouve exactement ces deux seuils. Nous comparons aussi des stratégies classiques dans un tournoi à la manière d'Axelrod, calculons leurs gains exacts en présence d'erreurs à l'aide d'une chaîne de Markov à quatre états, et testons l'agent contre des stratégies qu'il n'a jamais rencontrées. Ce dernier test est en partie un échec, que nous analysons.
+\end{minipage}
+\end{center}
+\vspace{0.3cm}
+
+{\small\setlength{\parskip}{0pt}\tableofcontents}
+\newpage
+
+%=====================================================================
+\section{Introduction}
+
+Les deux problèmes de départ ont un point commun : un agent doit prendre une suite de décisions sans connaître son environnement, et il n'apprend qu'en observant les conséquences de ses propres choix. Dans le problème du bandit, un annonceur choisit entre deux publicités dont il ignore les taux de clic. À Pierre-Feuille-Ciseaux, un joueur fait face à un adversaire dont il ignore la stratégie. Dans les deux cas, l'agent doit arbitrer entre \emph{exploiter} ce qu'il croit savoir et \emph{explorer} pour corriger ses estimations.
+
+En traitant la seconde partie, une limite de l'algorithme proposé nous est apparue. Le joueur estime ce que son adversaire va jouer, puis joue le coup qui rapporte le plus \emph{au tour suivant}. Il ne se demande jamais si ce coup modifiera le comportement futur de l'adversaire. À Pierre-Feuille-Ciseaux cela ne se voit pas, car le jeu est à somme nulle et il n'y a rien à négocier. Nous avons donc cherché un jeu simple où cette limite devient visible, et nous avons retenu le dilemme du prisonnier répété, dans lequel deux joueurs gagnent davantage en coopérant, alors que chacun a intérêt à trahir sur un coup isolé. La question étudiée est la suivante : \emph{un algorithme qui apprend en jouant peut-il découvrir qu'il a intérêt à coopérer ?}
+
+Le rapport suit cette progression. La section~\ref{sec:bandit} traite le bandit et la section~\ref{sec:pfc} le jeu de Pierre-Feuille-Ciseaux ; elles rappellent les modèles, donnent les résultats théoriques et commentent les simulations. La section~\ref{sec:dilemme} contient le travail personnel : choix du jeu, stratégies classiques et tournoi, calcul exact des gains par chaîne de Markov, échec de l'apprenant de base, puis Q-learning et test sur des adversaires nouveaux. La section~\ref{sec:ouvertures} présente une expérience d'ouverture où deux agents apprennent l'un contre l'autre. Toutes les figures sont produites par nos programmes Python ; les expériences aléatoires sont lancées avec des graines fixées, de sorte que les valeurs citées sont reproductibles.
+
+%=====================================================================
+\section{Le problème du bandit à deux bras}\label{sec:bandit}
+
+\subsection{Modèle et notations}
+
+Un annonceur affiche à chaque visite l'une des deux publicités $A$ ou $B$. Le $i$-ième client clique sur la publicité affichée $E_i\in\{A,B\}$ avec probabilité $p_{E_i}$, indépendamment des autres clients ; on note $X_i\in\{0,1\}$ l'indicatrice du clic, de sorte que $X_i$ suit une loi de Bernoulli de paramètre $p_{E_i}$. Les probabilités $p_A$ et $p_B$ sont inconnues. Une \emph{stratégie} est une règle qui choisit $E_i$ en fonction de l'historique $(E_1,X_1),\dots,(E_{i-1},X_{i-1})$ et éventuellement d'un aléa supplémentaire. On souhaite que le taux de clic moyen $(X_1+\dots+X_n)/n$ tende vers $p^\star=\max(p_A,p_B)$, et, à horizon $n$ fixé, que $\E[X_1+\dots+X_n]$ soit le plus grand possible. On note $\Delta=|p_A-p_B|$ l'écart entre les deux publicités.
+
+\subsection{L'\texorpdfstring{$\varepsilon$}{ε}-exploration à paramètre fixe}
+
+On fixe $\eps\in(0,1)$. On affiche $A$ puis $B$. Pour $i\ge 3$, on note $M_i$ la publicité dont le taux de clic empirique est le plus élevé (avec $A$ en cas d'égalité) ; on affiche $M_i$ avec probabilité $1-\eps$ (exploitation) et l'autre publicité avec probabilité $\eps$ (exploration).
+
+\begin{proposition}\label{prop:epsfixe}
+Pour $\eps\in(0,1)$ fixé et $p_A\neq p_B$, presque sûrement,
+\[
+\frac{X_1+\dots+X_n}{n}\xrightarrow[n\to\infty]{}(1-\eps)\,p^\star+\eps\,(p^\star-\Delta)=p^\star-\eps\Delta .
+\]
+\end{proposition}
+
+\noindent\emph{Idée de la preuve.} À chaque étape, chacune des deux publicités est affichée avec une probabilité conditionnelle au moins égale à $\min(\eps,1-\eps)>0$ ; par la version conditionnelle du lemme de Borel--Cantelli, chacune est donc affichée une infinité de fois. La loi des grands nombres donne alors la convergence des deux taux de clic empiriques vers $p_A$ et $p_B$, si bien qu'à partir d'un rang aléatoire $M_i$ est la meilleure publicité. Au-delà de ce rang, on affiche la meilleure publicité avec probabilité $1-\eps$ et l'autre avec probabilité $\eps$, et l'on conclut par la loi des grands nombres. \qed
+
+\medskip
+La limite $p^\star-\eps\Delta$ est d'autant meilleure que $\eps$ est petit, mais elle n'atteint jamais $p^\star$. La figure~\ref{fig:bandit1}(a) illustre ce résultat pour $\eps=0{,}001$ : les dix trajectoires terminent entre $0{,}591$ et $0{,}604$, pour une limite théorique de $0{,}5998$. On y voit aussi le défaut d'un $\eps$ très petit : on n'explore en moyenne qu'une fois tous les mille clients, et une mauvaise estimation initiale met donc longtemps à être corrigée.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/bandit_eps_fixe.pdf}
+\caption{$\eps$-exploration à paramètre fixe, avec $p_A=0{,}6$ et $p_B=0{,}4$. (a) Taux de clic moyen le long de dix trajectoires (échelle logarithmique en abscisse ; tirets : $p_A$, pointillés : $p_B$). (b) Gain moyen sur $100$ clients en fonction de $\eps$ ; chaque point est une moyenne sur $10\,000$ simulations et les barres donnent l'intervalle de confiance à $95\,\%$.}
+\label{fig:bandit1}
+\end{figure}
+
+À horizon fini, le meilleur $\eps$ n'est plus le plus petit. Pour $n=100$, nous avons estimé $\E[X_1+\dots+X_{100}]$ par Monte-Carlo (figure~\ref{fig:bandit1}(b)). Sur une grille initiale, de $0{,}05$ à $0{,}20$, le gain décroît avec $\eps$ et le maximum est atteint au bord. Nous avons donc prolongé la grille vers zéro. Le gain est maximal pour $\eps$ compris entre $0{,}02$ et $0{,}05$, où il vaut environ $56{,}3$ ; la courbe y est plate à l'échelle de l'erreur de Monte-Carlo ($\pm 0{,}15$), et l'on ne peut pas désigner un optimum plus précis. Les deux extrêmes sont moins bons : $\eps=0$ donne $55{,}8$, car on reste parfois bloqué sur la mauvaise publicité, et $\eps=0{,}2$ donne $54{,}5$, car un cinquième des affichages sert à explorer. À titre de comparaison, afficher toujours la meilleure publicité rapporterait $60$ et choisir au hasard $50$.
+
+\subsection{Exploration décroissante}
+
+On remplace maintenant $\eps$ par une suite $(\eps_i)_{i\ge 3}$ à valeurs dans $(0,1)$.
+
+\begin{proposition}\label{prop:suite}
+Si $\sum_i\eps_i=+\infty$ et $\eps_i\to 0$, alors $(X_1+\dots+X_n)/n\to p^\star$ presque sûrement.
+\end{proposition}
+
+\noindent\emph{Idée de la preuve.} Les décisions d'explorer aux différents instants sont indépendantes et de probabilités $\eps_i$. Comme la série diverge, le second lemme de Borel--Cantelli assure qu'on explore une infinité de fois ; comme $\eps_i\to0$, on exploite aussi une infinité de fois. Les deux publicités sont donc affichées une infinité de fois et, comme précédemment, $M_i$ est la meilleure publicité à partir d'un certain rang. La proportion d'instants d'exploration parmi les $n$ premiers vaut asymptotiquement $\frac1n\sum_{i\le n}\eps_i$, qui tend vers $0$ par le lemme de Cesàro. \qed
+
+\medskip
+Les deux hypothèses sont nécessaires. Si $\eps_i$ ne tend pas vers $0$, on retrouve une perte du type de la proposition~\ref{prop:epsfixe}. Si la série converge, le premier lemme de Borel--Cantelli montre qu'on n'explore qu'un nombre fini de fois, et l'on reste bloqué sur la mauvaise publicité avec probabilité strictement positive. La figure~\ref{fig:bandit2} le confirme. Pour $\eps_i=1/i^2$, six trajectoires sur huit restent au niveau $0{,}4$. Ce blocage est fréquent ici parce que la règle d'égalité favorise $A$, qui est dans cette expérience la moins bonne publicité. Pour $\eps_i=1/\sqrt i$ et $\eps_i=1/\log i$, toutes les trajectoires montent vers $0{,}6$, plus lentement pour la seconde suite.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/bandit_suites.pdf}
+\caption{Huit trajectoires du taux de clic moyen pour trois suites $(\eps_i)$, avec $p_A=0{,}4$ et $p_B=0{,}6$ (les rôles de $A$ et $B$ sont échangés par rapport à la figure~\ref{fig:bandit1}).}
+\label{fig:bandit2}
+\end{figure}
+
+\begin{remarque}[vitesse de convergence]
+La proposition~\ref{prop:suite} ne dit rien de la vitesse. On la mesure habituellement par le \emph{regret} $R_n=n\,p^\star-\E[X_1+\dots+X_n]$, qui vaut $\Delta$ fois le nombre moyen d'affichages de la mauvaise publicité. Une fois la bonne publicité identifiée, chaque exploration coûte $\Delta$ en moyenne, donc $R_n$ est de l'ordre de $\Delta\sum_{i\le n}\eps_i$ : environ $2\Delta\sqrt n$ pour $\eps_i=1/\sqrt i$ et $\Delta\, n/\log n$ pour $\eps_i=1/\log i$, ce qui explique la lenteur observée. Lai et Robbins~\cite{lai} ont montré qu'aucune stratégie raisonnable ne fait mieux qu'un regret d'ordre $\log n$, et Auer, Cesa-Bianchi et Fischer~\cite{auer} que cet ordre est atteint par une exploration en $c/i$ lorsque la constante $c$ est assez grande. Ces suites assurent donc la convergence, mais pas la vitesse optimale.
+\end{remarque}
+
+%=====================================================================
+\section{Apprentissage à Pierre-Feuille-Ciseaux}\label{sec:pfc}
+
+\subsection{Modèle}
+
+Deux joueurs $X$ et $Y$ jouent une suite de manches. On note $X_t,Y_t\in\{\Pie,\Fe,\Ci\}$ leurs coups au tour $t$ ; une victoire rapporte $+1$, une défaite $-1$ et une égalité $0$. L'adversaire $Y$ a une mémoire courte : pour $t\ge 2$,
+\[
+Y_{t+1}=\phi\bigl(X_{t-1},X_t,Y_{t-1},Y_t,A_{t+1}\bigr),
+\]
+où $\phi$ est une fonction déterministe inconnue de $X$ et $(A_t)$ une suite de variables indépendantes uniformes sur $[0,1]$. Autrement dit, la loi du prochain coup de $Y$ ne dépend que de la \emph{situation}, c'est-à-dire des deux derniers tours. Il y a $3^4=81$ situations possibles.
+
+\subsection{Meilleure réponse et algorithme}
+
+Si $Y$ joue $\Pie$, $\Fe$, $\Ci$ avec probabilités $(p,q,r)$ et $X$ avec probabilités $(x,y,z)$, indépendamment, le gain moyen de $X$ vaut
+\[
+x\,(r-q)+y\,(p-r)+z\,(q-p),
+\]
+puisque, par exemple, jouer $\Pie$ fait gagner contre $\Ci$ et perdre contre $\Fe$. Cette expression est linéaire en $(x,y,z)$ sur le simplexe ; son maximum est donc atteint en un sommet. La meilleure réponse est une stratégie pure : on joue le coup dont le coefficient parmi $(r-q,\,p-r,\,q-p)$ est le plus grand. Pour $(p,q,r)=(1/3,1/3,1/3)$, les trois coefficients sont nuls : aucun coup ne fait mieux qu'un autre, ce qui correspond à l'équilibre de Nash du jeu.
+
+L'algorithme d'apprentissage de base combine cette meilleure réponse avec une estimation empirique. Au tour $t$, le joueur repère la situation courante, parcourt l'historique pour retrouver toutes ses occurrences passées et compte ce que $Y$ a joué juste après chacune d'elles. Il en déduit des fréquences $(\hat p,\hat q,\hat r)$ et joue la meilleure réponse à ces fréquences. Avec probabilité $\eps$, ou si la situation n'a jamais été rencontrée, il joue uniformément au hasard. On peut voir cet algorithme comme $81$ bandits menés en parallèle, un par situation, avec la même règle d'$\eps$-exploration qu'à la section~\ref{sec:bandit}.
+
+\subsection{Résultats}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/pfc.pdf}
+\caption{Pierre-Feuille-Ciseaux, $\eps=0{,}05$, $2000$ tours. (a) et (b) : $Y$ joue des coups indépendants de loi $(0{,}6\,;0{,}2\,;0{,}2)$ ; la droite en tirets de (a) est la limite $1-2\eps/3$. (c) : $Y$ utilise le même algorithme que $X$ ; la droite en tirets est $1/3$.}
+\label{fig:pfc}
+\end{figure}
+
+\paragraph{Contre un adversaire à coups indépendants.} Lorsque $Y$ joue $\Pie$ avec probabilité $0{,}6$ et les deux autres coups avec probabilité $0{,}2$, quelle que soit la situation, les fréquences estimées convergent vers $(0{,}6\,;0{,}2\,;0{,}2)$ et la meilleure réponse est $\Fe$, de gain moyen $p-r=0{,}4$. En régime établi, $X$ joue donc $\Fe$ sauf lorsqu'il explore, soit une proportion $1-2\eps/3\simeq 0{,}97$ des tours, et son gain moyen par tour tend vers $0{,}4\,(1-\eps)=0{,}38$, un coup uniforme ayant un gain moyen nul. La simulation (figure~\ref{fig:pfc}(a) et (b)) va dans ce sens, mais lentement : après $2000$ tours, la proportion cumulée de $\Fe$ vaut $0{,}86$ et le gain moyen $0{,}31$, alors que sur les $500$ derniers tours le gain moyen est déjà de $0{,}36$. Ce retard vient du nombre de situations : chacune des $81$ doit être visitée plusieurs fois avant que ses statistiques soient fiables, alors même que l'adversaire se comporte ici de la même façon dans toutes.
+
+\paragraph{Deux apprenants face à face.} Lorsque $Y$ applique le même algorithme (en lisant l'historique de son point de vue), aucun des deux ne parvient à exploiter l'autre durablement. Dès que l'un devient prévisible dans une situation, l'autre l'apprend et le sanctionne, ce qui pousse le premier à changer. Les proportions des trois coups se stabilisent près de $1/3$ (figure~\ref{fig:pfc}(c) ; valeurs finales $0{,}33$, $0{,}32$ et $0{,}35$ pour $X$) et le gain moyen de $X$ est de $0{,}02$ par tour, ce qui n'est pas significativement différent de zéro. Les fréquences de jeu se rapprochent ainsi de l'équilibre de Nash.
+
+\paragraph{Ce que l'algorithme ne fait pas.} Le joueur choisit son coup pour maximiser le gain du tour à venir, en traitant le comportement de $Y$ comme une donnée. Or, d'après le modèle, le coup $X_t$ entre dans la situation qui déterminera $Y_{t+1}$ et $Y_{t+2}$ : jouer un coup modifie aussi la suite de la partie. L'algorithme ignore cet effet. La section suivante étudie un jeu où cet oubli est déterminant.
+
+%=====================================================================
+\section{Travail personnel : le dilemme du prisonnier répété}\label{sec:dilemme}
+
+\subsection{Le jeu et le choix des gains}
+
+À chaque tour, deux joueurs choisissent simultanément de coopérer ($C$) ou de trahir ($D$). Si les deux coopèrent, chacun reçoit la récompense $R$. Si un seul trahit, il reçoit $T$ et l'autre $S$. Si les deux trahissent, chacun reçoit $P$. On parle de dilemme du prisonnier lorsque
+\begin{equation}\label{eq:cond}
+T>R>P>S\qquad\text{et}\qquad 2R>T+S .
+\end{equation}
+La première condition rend la trahison strictement dominante sur un coup : quel que soit le choix de l'autre, trahir rapporte davantage. L'unique équilibre de Nash du jeu à un coup est donc $(D,D)$, qui rapporte $P$ à chacun, alors que la coopération mutuelle rapporterait $R>P$. La seconde condition assure que, dans le jeu répété, la coopération mutuelle rapporte plus que de se trahir à tour de rôle.
+
+Notre première idée était un jeu du type « partager ou voler » avec $R=1$, $T=3$ et $S=P=0$. En vérifiant les conditions~\eqref{eq:cond}, nous avons constaté qu'aucune n'était satisfaite : comme $P=S$, trahir n'est que faiblement dominant, et comme $2R=2<T+S=3$, deux joueurs gagnent plus en alternant les trahisons ($1{,}5$ par tour chacun) qu'en coopérant. Le dilemme disparaissait. Nous avons donc adopté les valeurs utilisées par Axelrod dans ses tournois~\cite{axelrod80a}, $T=5$, $R=3$, $P=1$, $S=0$, ce qui rend en outre nos résultats comparables à la littérature.
+
+\subsection{Stratégies classiques}
+
+Une stratégie est une règle qui donne le prochain coup en fonction des coups passés des deux joueurs. Nous en avons programmé quatorze (tableau~\ref{tab:robots}), réparties en deux groupes : huit serviront à entraîner l'agent de la section~\ref{sec:protocole} et six sont mises de côté pour le tester. Chaque stratégie lit la partie de son propre point de vue, ce qui permet de la placer indifféremment d'un côté ou de l'autre. Nous avons aussi prévu une variante « avec erreurs » : avec probabilité $e$, le joueur tire son coup à pile ou face au lieu de suivre sa règle.
+
+\begin{table}[!htb]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ll@{\hspace{0.6cm}}ll@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{Stratégies d'entraînement}} & \multicolumn{2}{l}{\textbf{Stratégies nouvelles}}\\
+\midrule
+Toujours $C$, toujours $D$ & coup constant & Pavlov & coopère si les deux coups\\
+Aléatoire & $C$ avec probabilité $1/2$ & & précédents étaient égaux\\
+Tit-for-tat (TFT) & $C$, puis copie l'adversaire & TFT méfiant & TFT qui débute par $D$\\
+Tit-for-two-tats & trahit après deux $D$ de suite & Joss & TFT, trahit en plus 1 fois sur 10\\
+Grim trigger & $C$ jusqu'au premier $D$ adverse, & Sondeur & joue $D,C,C$ ; exploite si\\
+ & puis $D$ pour toujours & & l'adversaire ne réagit pas\\
+Méchant & contraire du coup adverse & Extorqueur & mémoire 1, voir \S\ref{sec:markov}\\
+TFT généreux & TFT, pardonne 1 fois sur 3 & Alternateur & $C,D,C,D,\dots$\\
+\bottomrule
+\end{tabular}
+\caption{Les quatorze stratégies programmées. Pavlov est la stratégie « gagnant je reste, perdant je change » de Nowak et Sigmund~\cite{nowak}. Le taux de pardon $1/3$ du TFT généreux est la valeur proposée par Molander~\cite{molander} pour ces gains. L'extorqueur est une stratégie d'extorsion au sens de Press et Dyson~\cite{press}, avec les valeurs numériques de Stewart et Plotkin~\cite{stewart}.}
+\label{tab:robots}
+\end{table}
+
+\paragraph{Une difficulté rencontrée.} La première version de ces stratégies contenait trois erreurs dont aucune ne provoquait de message d'erreur. Le joueur aléatoire coopérait toujours, parce que le tirage d'un entier était fait sur un intervalle dont la borne supérieure est exclue. La stratégie tit-for-two-tats avait une condition inversée : elle coopérait seulement après deux coopérations adverses, ce qui la rendait plus rancunière que tit-for-tat au lieu de plus indulgente. Enfin, le grim trigger trahissait dès le premier tour, l'historique vide n'étant pas traité. Nous en avons tiré une règle de travail : avant toute expérience, chaque stratégie est confrontée à deux ou trois adversaires simples sur une vingtaine de tours, et la suite des coups est relue. Par exemple, tit-for-tat contre toujours $D$ doit donner $C$ suivi uniquement de $D$.
+
+\subsection{Un tournoi à la manière d'Axelrod}
+
+En 1980, Axelrod a organisé deux tournois informatiques où des stratégies proposées par des chercheurs s'affrontaient deux à deux~\cite{axelrod80a,axelrod80b}. Nous reproduisons ce protocole avec nos quatorze stratégies : chacune affronte toutes les autres et elle-même, cinq fois, en parties de $200$ tours. Le score d'une stratégie est son gain moyen par tour sur l'ensemble de ses parties (figure~\ref{fig:tournoi}).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/tournoi.pdf}
+\caption{Tournoi entre les quatorze stratégies (parties de $200$ tours, cinq répétitions). Les stratégies sont rangées par score décroissant.}
+\label{fig:tournoi}
+\end{figure}
+
+Les trois premières places reviennent au TFT généreux ($2{,}49$), au grim trigger ($2{,}44$) et à tit-for-tat ($2{,}41$). Toutes trois ont la propriété qu'Axelrod appelle la \emph{gentillesse} : elles ne trahissent jamais les premières. Elles ripostent toutefois à une trahison, sans quoi elles se feraient exploiter comme toujours $C$, qui finit onzième.
+
+Le classement ne récompense pas les stratégies qui battent leurs adversaires. Toujours $D$ obtient dans chaque duel au moins autant que son adversaire, mais ne finit que neuvième ($2{,}12$), car face aux stratégies qui ripostent ses parties se réduisent à des trahisons mutuelles à un point par tour. À l'inverse, tit-for-tat ne peut gagner aucun duel, puisqu'il ne trahit qu'en réponse à une trahison, et il termine troisième. L'extorqueur pousse ce paradoxe à son terme : il est construit pour obtenir toujours au moins autant que son adversaire, et il finit dernier ($1{,}80$). Dans ce jeu, on marque des points \emph{avec} l'adversaire plus que contre lui. Ces observations rejoignent les conclusions d'Axelrod~\cite{axelrod84,axelrodhamilton}.
+
+\subsection{Gains exacts par chaîne de Markov}\label{sec:markov}
+
+Les scores précédents sont des estimations. Pour une large famille de stratégies, on peut calculer la limite du gain moyen exactement, avec des outils voisins de ceux de la section~\ref{sec:pfc}.
+
+\paragraph{Stratégies de mémoire 1.} Une stratégie est de mémoire 1 si sa probabilité de coopérer ne dépend que du tour précédent. Elle est décrite par un vecteur $p=(p_{CC},p_{CD},p_{DC},p_{DD})$, où $p_{ab}$ est la probabilité de coopérer lorsque, au tour précédent, le joueur a joué $a$ et son adversaire $b$. Ainsi tit-for-tat correspond à $(1,0,1,0)$, Pavlov à $(1,0,0,1)$, le TFT généreux à $(1,\frac13,1,\frac13)$ et l'extorqueur à $(\frac89,\frac12,\frac13,0)$. Avec un taux d'erreur $e$, la probabilité effective de coopérer devient $\tilde p_{ab}=(1-e)\,p_{ab}+e/2$.
+
+\paragraph{La chaîne.} Soient $X$ et $Y$ deux joueurs de mémoire 1, de vecteurs $p$ et $q$. L'état $Z_t=(X_t,Y_t)$ prend ses valeurs dans $\{CC,CD,DC,DD\}$ et forme une chaîne de Markov, puisque chaque joueur ne regarde que le tour précédent. Dans l'état $s=(a,b)$, $X$ coopère avec probabilité $x_s=\tilde p_{ab}$ et $Y$ avec probabilité $y_s=\tilde q_{ba}$, car $Y$ lit l'état dans l'autre sens. Les deux tirages étant indépendants, la ligne $s$ de la matrice de transition $M$ est
+\[
+M(s,\cdot)=\bigl(x_sy_s,\; x_s(1-y_s),\; (1-x_s)y_s,\; (1-x_s)(1-y_s)\bigr).
+\]
+
+\begin{proposition}\label{prop:ergo}
+Si $e>0$, la chaîne $(Z_t)$ admet une unique loi stationnaire $\pi$ et, presque sûrement, le gain moyen par tour de $X$ converge vers $\pi_{CC}R+\pi_{CD}S+\pi_{DC}T+\pi_{DD}P$.
+\end{proposition}
+
+\noindent\emph{Preuve.} Toutes les probabilités $x_s$ et $y_s$ sont comprises entre $e/2$ et $1-e/2$, donc tous les coefficients de $M$ sont supérieurs à $(e/2)^2>0$. La chaîne est irréductible et apériodique sur un espace fini ; elle a une unique loi stationnaire, solution de $\pi M=\pi$, et le théorème ergodique~\cite{norris} donne la convergence des moyennes temporelles. \qed
+
+\medskip
+Sans erreur, l'unicité tombe en défaut : deux tit-for-tat restent indéfiniment dans l'état $CC$ s'ils y commencent, et dans $DD$ sinon. Nous avons comparé la formule de la proposition~\ref{prop:ergo} à des simulations de $5000$ tours avec $e=0{,}05$ (tableau~\ref{tab:markov}). Les écarts sont de l'ordre de $0{,}01$ à $0{,}02$, ce qui correspond aux fluctuations attendues, d'ordre $1/\sqrt{5000}\simeq 0{,}014$.
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+$X$ & $Y$ & gain exact de $X$ & gain exact de $Y$ & simulé, $X$ & simulé, $Y$\\
+\midrule
+Tit-for-tat & Tit-for-tat & 2,250 & 2,250 & 2,253 & 2,271\\
+Pavlov & Pavlov & 2,882 & 2,882 & 2,886 & 2,893\\
+TFT généreux & TFT généreux & 2,927 & 2,927 & 2,932 & 2,917\\
+Tit-for-tat & Toujours $D$ & 1,050 & 1,169 & 1,044 & 1,162\\
+Extorqueur & Tit-for-tat & 1,464 & 1,384 & 1,450 & 1,381\\
+Extorqueur & Toujours $C$ & 3,508 & 2,157 & 3,504 & 2,150\\
+\bottomrule
+\end{tabular}
+\caption{Gain moyen par tour avec un taux d'erreur $e=0{,}05$ : valeur limite donnée par la loi stationnaire et valeur observée sur une partie de $5000$ tours.}
+\label{tab:markov}
+\end{table}
+
+\paragraph{La fragilité de tit-for-tat.} Le tableau fait apparaître un résultat inattendu : avec $5\,\%$ d'erreurs, deux tit-for-tat ne gagnent plus que $2{,}25$ par tour, loin des $3$ de la coopération. Ce chiffre ne dépend pas du taux d'erreur.
+
+\begin{proposition}\label{prop:tft}
+Pour tout $e\in(0,1]$, deux joueurs tit-for-tat avec erreurs ont pour loi stationnaire la loi uniforme sur les quatre états, et gagnent chacun en moyenne $(R+S+T+P)/4=2{,}25$ par tour.
+\end{proposition}
+
+\noindent\emph{Preuve.} Chaque joueur recopie, aux erreurs près, le dernier coup de l'autre. La probabilité de passer de $(a,b)$ à $(a',b')$ s'écrit donc $u(a'\mid b)\,u(b'\mid a)$, où $u(C\mid C)=u(D\mid D)=1-e/2$ et $u(C\mid D)=u(D\mid C)=e/2$. La somme des coefficients de la colonne $(a',b')$ vaut
+\[
+\sum_{a,b}u(a'\mid b)\,u(b'\mid a)=\Bigl(\sum_b u(a'\mid b)\Bigr)\Bigl(\sum_a u(b'\mid a)\Bigr)=1\times 1 .
+\]
+La matrice est bistochastique, donc la loi uniforme est stationnaire, et elle est la seule d'après la proposition~\ref{prop:ergo}. \qed
+
+\begin{figure}[!htb]
+\centering
+\begin{minipage}[c]{0.60\textwidth}
+\includegraphics[width=\textwidth]{figs/erreurs.pdf}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.37\textwidth}
+\caption{Gain moyen par tour d'une stratégie opposée à elle-même, en fonction du taux d'erreur $e$. Courbes : valeur exacte (proposition~\ref{prop:ergo}). Points : simulations de $20\,000$ tours. La droite en tirets est le gain $R=3$ de la coopération sans erreur.}
+\label{fig:erreurs}
+\end{minipage}
+\end{figure}
+
+Le mécanisme se lit sur une partie : une seule erreur transforme $CC$ en $CD$, puis les deux joueurs se renvoient la trahison en alternant $CD$ et $DC$ jusqu'à l'erreur suivante, qui les conduit en $DD$ ou les ramène en $CC$. Le gain est donc discontinu en $e=0$ : la plus petite erreur fait perdre un quart du gain. La figure~\ref{fig:erreurs} compare ce comportement à celui de Pavlov et du TFT généreux, qui restent proches de $3$ lorsque les erreurs sont rares. Pavlov répare une erreur en deux tours, puisque après $DD$ les deux joueurs coopèrent de nouveau ; le TFT généreux interrompt l'écho en pardonnant. C'est le phénomène mis en évidence par Molander~\cite{molander} puis par Nowak et Sigmund~\cite{nowak}.
+
+\subsection{L'apprenant de base face au dilemme}\label{sec:myope}
+
+Nous transposons l'algorithme de la section~\ref{sec:pfc} : le joueur estime, dans la situation courante, la fréquence $\hat p$ avec laquelle l'adversaire a coopéré au tour suivant, puis joue le coup de plus grand gain immédiat. Ce gain vaut
+\[
+\hat p\,R+(1-\hat p)\,S=3\hat p\quad\text{s'il coopère},\qquad \hat p\,T+(1-\hat p)\,P=1+4\hat p\quad\text{s'il trahit}.
+\]
+Comme $1+4\hat p>3\hat p$ pour tout $\hat p\in[0,1]$, le joueur trahit toujours, quoi qu'il ait observé. C'est simplement la dominance de $D$ dans le jeu à un coup. L'apprentissage n'a ici aucune influence sur la décision.
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Adversaire & Tit-for-tat & Grim trigger & Tit-for-two-tats & Toujours $C$ & Toujours $D$\\
+\midrule
+Apprenant de base & 1,08 & 0,99 & 1,21 & 4,94 & 0,97\\
+Tit-for-tat à sa place & 3,00 & 3,00 & 3,00 & 3,00 & 1,00\\
+\bottomrule
+\end{tabular}
+\caption{Gain moyen par tour sur des parties de $300$ tours ($\eps=0{,}05$, moyenne sur cinq parties).}
+\label{tab:myope}
+\end{table}
+
+Le tableau~\ref{tab:myope} en montre les conséquences. Face aux stratégies qui ripostent, l'apprenant gagne environ $1$ par tour alors que la coopération lui en rapporterait $3$. Il n'est performant que contre toujours $C$, qui se laisse exploiter. Contre tit-for-tat, le coup d'aujourd'hui décide du coup adverse de demain, et c'est précisément ce que l'algorithme ne prend pas en compte.
+
+\paragraph{Une erreur sans effet.} Dans une version de ce programme, la situation courante était stockée sous forme de liste et comparée à des situations passées construites comme des couples. En Python, ces deux objets ne sont jamais égaux : le test échouait toujours, aucune occurrence n'était trouvée et $\hat p$ gardait sa valeur par défaut $1/2$. L'erreur ne modifiait pourtant aucun résultat, et le calcul ci-dessus explique pourquoi : la décision ne dépend pas de $\hat p$. Nous en retenons qu'un résultat conforme à l'attente ne suffit pas à valider un programme, et qu'il faut contrôler aussi les quantités intermédiaires.
+
+\subsection{Q-learning : tenir compte du futur}\label{sec:qlearning}
+
+\paragraph{Cadre.} Pour valoriser les conséquences futures d'un coup, nous utilisons le formalisme de l'apprentissage par renforcement~\cite{sutton}. L'\emph{état} $s_t$ résume ce dont l'agent se souvient : ici les $k$ derniers tours, soit quatre états pour $k=1$, auxquels s'ajoute l'état initial $\varnothing$. L'\emph{action} $a_t\in\{C,D\}$ est le coup joué, et $g_t$ le gain reçu. On fixe un \emph{facteur d'actualisation} $\gamma\in[0,1)$ et l'agent cherche à maximiser l'espérance de la somme $\sum_{t\ge0}\gamma^t g_t$, dans laquelle un gain reçu dans $n$ tours est pondéré par $\gamma^n$. Pour $\gamma=0$, on retrouve le joueur de la section~\ref{sec:myope} ; plus $\gamma$ est proche de $1$, plus l'agent est patient. On note $Q^\star(s,a)$ la valeur de cette espérance lorsque l'agent joue $a$ dans l'état $s$, puis joue de façon optimale. Si l'adversaire a une mémoire d'au plus $k$ tours, l'évolution de l'état est markovienne et $Q^\star$ vérifie l'équation de Bellman
+\begin{equation}\label{eq:bellman}
+Q^\star(s,a)=\E\Bigl[\,g+\gamma\max_{a'}Q^\star(s',a')\,\Bigr],
+\end{equation}
+où $g$ est le gain du tour et $s'$ l'état suivant. Une politique optimale consiste à jouer dans chaque état une action qui maximise $Q^\star(s,\cdot)$.
+
+\paragraph{Algorithme.} Le Q-learning de Watkins~\cite{watkins89,watkins} estime $Q^\star$ sans connaître l'adversaire. L'agent tient une table $Q(s,a)$, initialisée à zéro. À chaque tour (figure~\ref{fig:boucle}), il choisit son action par $\eps$-exploration, comme à la section~\ref{sec:bandit} : au hasard avec probabilité $\eps$, sinon celle qui maximise $Q(s,\cdot)$. Il observe le gain $g$ et le nouvel état $s'$, puis rapproche $Q(s,a)$ du membre de droite de~\eqref{eq:bellman} :
+\begin{equation}\label{eq:maj}
+Q(s,a)\leftarrow Q(s,a)+\alpha\Bigl(g+\gamma\max_{a'}Q(s',a')-Q(s,a)\Bigr),
+\end{equation}
+où $\alpha\in(0,1]$ est le pas d'apprentissage. Le terme $\gamma\max_{a'}Q(s',a')$ fait remonter vers un coup la valeur de ce qui le suit : c'est par lui que la riposte de l'adversaire finit par être imputée à la trahison qui l'a provoquée.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[font=\small,>=Stealth,
+  boite/.style={draw,rounded corners=2pt,minimum width=3.5cm,minimum height=1.25cm,align=center,line width=0.5pt}]
+\node[boite] (agent) {Agent\\[-1pt]{\footnotesize table $Q(s,a)$}};
+\node[boite,right=5.2cm of agent] (env) {Adversaire\\[-1pt]{\footnotesize stratégie inconnue}};
+\draw[->,line width=0.6pt] ([yshift=7pt]agent.east) -- node[above]{action $a_t$ ($\eps$-exploration)} ([yshift=7pt]env.west);
+\draw[->,line width=0.6pt] ([yshift=-7pt]env.west) -- node[below]{gain $g_t$, nouvel état $s_{t+1}$} ([yshift=-7pt]agent.east);
+\draw[->,line width=0.6pt] (agent.south) ++(-0.5,0) arc (30:-230:0.42) node[pos=0.5,below=2pt,align=center]{\footnotesize mise à jour~\eqref{eq:maj}};
+\end{tikzpicture}
+\caption{Un tour de Q-learning.}
+\label{fig:boucle}
+\end{figure}
+
+\begin{theoreme}[Watkins et Dayan~\cite{watkins}]
+Si l'environnement est un processus de décision markovien fini, si chaque couple $(s,a)$ est visité une infinité de fois et si les pas vérifient $\sum_n\alpha_n=\infty$ et $\sum_n\alpha_n^2<\infty$, alors $Q$ converge presque sûrement vers $Q^\star$.
+\end{theoreme}
+
+On retrouve les conditions de la proposition~\ref{prop:suite} : il faut explorer indéfiniment. Dans nos expériences, le pas est constant ($\alpha=0{,}1$), ce qui sort du cadre du théorème mais suffit en pratique lorsque l'adversaire est déterministe.
+
+\paragraph{Prédiction contre tit-for-tat.} Tit-for-tat rejoue le dernier coup de l'agent. Du point de vue de l'agent, la seule information utile est donc son propre dernier coup, et une politique stationnaire se réduit à deux choix : que jouer quand tit-for-tat s'apprête à coopérer, et que jouer quand il s'apprête à trahir. En partant du début de la partie, cela donne trois comportements possibles.
+
+\begin{proposition}\label{prop:seuils}
+Contre tit-for-tat, avec les gains $(T,R,P,S)=(5,3,1,0)$, la politique optimale consiste à toujours trahir si $\gamma<1/4$, à alterner $D$ et $C$ si $1/4<\gamma<2/3$, et à toujours coopérer si $\gamma>2/3$.
+\end{proposition}
+
+\noindent\emph{Preuve.} Dans un processus de décision markovien fini, il existe une politique optimale stationnaire et déterministe~\cite{sutton} ; il suffit donc de comparer les trois comportements. Toujours coopérer produit les gains $R,R,R,\dots$, de valeur $V_C=R/(1-\gamma)$. Toujours trahir produit $T,P,P,\dots$, de valeur $V_D=T+\gamma P/(1-\gamma)$. Alterner produit $T,S,T,S,\dots$, de valeur $V_A=(T+\gamma S)/(1-\gamma^2)$. Un calcul direct donne
+\[
+V_A-V_D=\frac{\gamma\bigl((T-P)\gamma-(P-S)\bigr)}{1-\gamma^2},\qquad
+V_C-V_A=\frac{(R-S)\gamma-(T-R)}{1-\gamma^2},
+\]
+d'où $V_A\ge V_D$ si et seulement si $\gamma\ge (P-S)/(T-P)=1/4$, et $V_C\ge V_A$ si et seulement si $\gamma\ge (T-R)/(R-S)=2/3$. On vérifie enfin que $V_C\ge V_D$ équivaut à $\gamma\ge 1/2$, de sorte que pour $\gamma<1/4$ la trahison l'emporte sur les deux autres et que pour $\gamma>2/3$ la coopération l'emporte. \qed
+
+\medskip
+Le régime intermédiaire n'était pas attendu : pour une patience moyenne, l'agent a intérêt à voler tit-for-tat un tour sur deux, en acceptant sa riposte au tour suivant.
+
+\paragraph{Vérification numérique.} Pour dix-neuf valeurs de $\gamma$ entre $0{,}05$ et $0{,}95$, nous avons entraîné cinq agents ($k=1$, $\eps=\alpha=0{,}1$) pendant $400$ parties de $100$ tours contre tit-for-tat, puis mesuré le taux de coopération de la politique apprise, sans exploration. La figure~\ref{fig:q}(a) montre que les trois régimes et les deux seuils sont retrouvés exactement. Le même algorithme, sans aucune notion de coopération, apprend donc à trahir s'il est impatient et à coopérer s'il est patient.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/qlearning.pdf}
+\caption{Q-learning contre tit-for-tat. (a) Taux de coopération de la politique apprise en fonction de $\gamma$, et prédiction de la proposition~\ref{prop:seuils}. (b) Évolution de quatre coefficients de la table pour $\gamma=0{,}9$ ; les pointillés sont les valeurs théoriques $30$ et $29{,}3$ ; $\varnothing$ désigne l'état initial.}
+\label{fig:q}
+\end{figure}
+
+La table apprise pour $\gamma=0{,}9$ permet un contrôle plus fin (figure~\ref{fig:q}(b)). L'équation~\eqref{eq:bellman} donne $Q^\star(CC,C)=3/(1-\gamma)=30$, puis $Q^\star(DC,C)=0+0{,}9\times30=27$ et $Q^\star(CC,D)=5+0{,}9\times27=29{,}3$ : trahir une fois rapporte $5$, puis il faut subir la riposte avant de revenir à la coopération. L'agent retrouve ces trois valeurs à $0{,}01$ près en une cinquantaine de parties. En revanche, $Q(\varnothing,D)$ n'atteint que $21{,}75$ après $400$ parties, pour une valeur théorique de $29{,}3$. L'état initial n'est visité qu'une fois par partie et l'agent n'y trahit que lorsqu'il explore, soit une vingtaine de fois en tout. On observe ainsi directement l'hypothèse du théorème : la table n'est fiable que pour les couples visités souvent. La politique apprise reste correcte, car les valeurs sous-estimées sont celles de coups qui ne sont pas optimaux. Ce résultat est cohérent avec celui de Sandholm et Crites~\cite{sandholm}, dont les agents de Q-learning apprennent tous à jouer de façon optimale contre tit-for-tat.
+
+\subsection{Apprendre d'un historique, puis affronter des inconnus}\label{sec:protocole}
+
+Notre projet initial était de constituer un historique de parties entre stratégies connues, d'en faire apprendre un agent, puis de le confronter à des stratégies nouvelles. Nous l'avons réalisé en trois phases (figure~\ref{fig:phases}), avec $\gamma=0{,}9$ et une mémoire de $k=2$ tours.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,
+  ph/.style={draw,rounded corners=2pt,text width=4.25cm,minimum height=2.75cm,align=left,line width=0.5pt,inner sep=5pt}]
+\node[ph] (p1) {\textbf{Phase 1 : historique}\\ Les 8 stratégies d'entraînement jouent entre elles ($640$ parties, $10\,\%$ d'erreurs). L'agent applique~\eqref{eq:maj} à ces parties sans jouer.};
+\node[ph,right=0.55cm of p1] (p2) {\textbf{Phase 2 : en ligne}\\ L'agent joue $3000$ parties contre des stratégies d'entraînement tirées au hasard, en $\eps$-exploration.};
+\node[ph,right=0.55cm of p2] (p3) {\textbf{Phase 3 : test}\\ Parties contre les 6 stratégies nouvelles, puis contre les 15 stratégies du tournoi de 1980.};
+\draw[->,line width=0.6pt] (p1) -- (p2);
+\draw[->,line width=0.6pt] (p2) -- (p3);
+\end{tikzpicture}
+\caption{Le protocole en trois phases.}
+\label{fig:phases}
+\end{figure}
+
+\paragraph{Phase 1.} La mise à jour~\eqref{eq:maj} peut s'appliquer à des parties jouées par d'autres : la cible utilise le maximum sur $a'$ et ne dépend donc pas du coup que le joueur observé a réellement joué ensuite. Après cette seule phase, l'agent obtient $2{,}56$ contre les stratégies d'entraînement, autant que tit-for-tat, mais seulement $1{,}96$ contre les nouvelles, et il ne coopère qu'un tour sur trois avec tit-for-tat. Deux raisons l'expliquent. D'une part, l'agent n'a pas choisi ses expériences : les couples état-action que les stratégies de l'historique ne jouent presque jamais restent mal estimés. D'autre part, l'historique mélange des adversaires différents, et un état formé des deux derniers tours ne dit pas à qui l'on a affaire. Le même état peut être suivi d'une riposte face à tit-for-tat et d'une coopération face à toujours $C$ : l'environnement n'est plus markovien et le théorème de convergence ne s'applique plus.
+
+\paragraph{Phase 2.} Nous avons entraîné cinq agents indépendants à partir de la table de la phase 1. La figure~\ref{fig:proto}(a) montre que l'apprentissage en ligne n'apporte presque rien en moyenne et que les scores oscillent fortement d'une évaluation à l'autre : la table ne se stabilise pas. À la fin, l'agent obtient $2{,}00$ en moyenne contre les stratégies nouvelles, avec des valeurs allant de $1{,}73$ à $2{,}39$ selon l'agent.
+
+\paragraph{De l'agent figé à l'agent adaptatif.} Ce résultat décevant nous a conduit à modifier la façon dont l'agent est utilisé. Dans la première version, il jouait en phase 3 avec sa table figée. Or rien n'oblige à cesser d'apprendre face à un inconnu. Dans la seconde version, l'agent repart au début de chaque partie de la table apprise, puis continue d'appliquer~\eqref{eq:maj} pendant la partie, avec un pas plus grand ($\alpha=0{,}3$) pour s'adapter vite et une exploration réduite ($\eps=0{,}05$). La table apprise sert alors de point de départ et non de règle définitive.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figs/protocole.pdf}
+\caption{(a) Scores des cinq agents au cours de la phase 2 (moyenne et étendue). (b) Gain moyen par tour contre les deux familles de stratégies ; les trois agents de Q-learning sont à gauche du trait vertical. « Myope » désigne l'apprenant de la section~\ref{sec:myope}.}
+\label{fig:proto}
+\end{figure}
+
+\paragraph{Phase 3 : stratégies nouvelles.} L'agent adaptatif obtient $2{,}39$ en moyenne contre les six stratégies nouvelles (de $2{,}25$ à $2{,}50$ selon l'agent), contre $2{,}00$ pour l'agent figé (figure~\ref{fig:proto}(b) et tableau~\ref{tab:detail}). Il dépasse tit-for-tat ($2{,}30$), Pavlov ($2{,}16$) et le grim trigger ($1{,}77$) ; seul le TFT généreux fait un peu mieux ($2{,}45$). Le progrès est présent contre chacune des six stratégies et il est le plus net face à celles qui ripostent : contre le TFT méfiant, l'agent passe de $1{,}91$ à $2{,}52$, et contre Joss de $1{,}72$ à $2{,}25$, là où tit-for-tat s'enferme dans l'écho des représailles et tombe à $1{,}36$. Il reste en retrait de tit-for-tat face à Pavlov et au sondeur, deux stratégies avec lesquelles tit-for-tat installe une coopération presque permanente. L'apprenant de base est au niveau de toujours $D$ ($1{,}72$ contre $1{,}70$). On note aussi que le grim trigger, premier contre les stratégies d'entraînement ($2{,}97$), est parmi les derniers contre les nouvelles : une stratégie performante dans une population ne l'est pas nécessairement dans une autre.
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & Pavlov & TFT méfiant & Joss & Sondeur & Extorqueur & Alternateur\\
+\midrule
+Agent figé & 2,39 & 1,91 & 1,72 & 2,29 & 1,44 & 2,20\\
+Agent adaptatif & 2,79 & 2,52 & 2,25 & 2,63 & 1,73 & 2,44\\
+Tit-for-tat & 3,00 & 2,50 & 1,36 & 2,99 & 1,11 & 2,48\\
+\bottomrule
+\end{tabular}
+\caption{Gain moyen par tour contre chaque stratégie nouvelle (dix parties de $100$ tours ; moyenne sur les cinq agents).}
+\label{tab:detail}
+\end{table}
+
+\paragraph{Phase 3 : le tournoi d'Axelrod.} Nous avons ensuite opposé les agents aux quinze stratégies du premier tournoi d'Axelrod, telles qu'elles sont programmées dans la bibliothèque \texttt{axelrod}~\cite{knight}. Le résultat est un échec : l'agent adaptatif obtient $1{,}97$, à peine plus que toujours $D$ ($1{,}90$), loin de tit-for-tat ($2{,}64$) et du TFT généreux ($2{,}77$). Les stratégies aléatoires de cette bibliothèque n'utilisent pas notre graine, et ces valeurs varient d'un ou deux centièmes d'une exécution à l'autre. La figure~\ref{fig:axelrod} en localise la cause. L'agent fait mieux que tit-for-tat contre quelques stratégies qui trahissent spontanément ou se laissent exploiter (Joss, Feld, Nydegger), mais il s'effondre contre les stratégies rancunières, qui sanctionnent longtemps ou définitivement la première trahison : $0{,}69$ contre Grudger, $0{,}85$ contre Downing, $0{,}99$ contre Davis.
+
+\begin{figure}[!htb]
+\centering
+\begin{minipage}[c]{0.66\textwidth}
+\includegraphics[width=\textwidth]{figs/axelrod.pdf}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.31\textwidth}
+\caption{Gain moyen par tour contre chacune des quinze stratégies du premier tournoi d'Axelrod (cinq parties de $100$ tours ; moyenne sur les cinq agents). Les stratégies sont rangées selon l'écart entre l'agent et tit-for-tat.}
+\label{fig:axelrod}
+\end{minipage}
+\end{figure}
+
+En examinant les premiers coups des agents, nous avons constaté que quatre sur cinq ouvrent la partie par une trahison, et que le cinquième trahit au deuxième tour. Ils ont pris cette habitude parce qu'elle est rentable dans la population d'entraînement, où plusieurs stratégies se laissent exploiter (toujours $C$, tit-for-two-tats, aléatoire) et où une seule, le grim trigger, est rancunière. Face à Grudger, cette ouverture coûte toute la partie, et continuer d'apprendre n'y change rien, puisque plus rien ne peut être réparé après la première trahison.
+
+Nous en tirons deux enseignements. Le premier est qu'un agent apprend ce que son environnement récompense : la composition de l'historique joue le rôle des données d'entraînement en apprentissage statistique, et notre agent est adapté à une population indulgente. Harper et ses coauteurs~\cite{harper} obtiennent d'ailleurs des stratégies apprises qui dominent les tournois, mais en les entraînant contre plus de $170$ adversaires. Le second concerne l'exploration. Dans le bandit, une exploration malheureuse coûte un affichage. Face à un adversaire rancunier, une seule trahison exploratoire peut coûter le reste de la partie. Le coût de l'exploration dépend de l'environnement, et la gentillesse au sens d'Axelrod revient à ne jamais payer ce coût.
+
+%=====================================================================
+\section{Ouverture : deux agents qui apprennent l'un contre l'autre}\label{sec:ouvertures}
+
+L'étude de départ se termine, pour Pierre-Feuille-Ciseaux, par une partie entre deux apprenants. Nous avons repris cette expérience au dilemme du prisonnier : deux agents de Q-learning identiques ($k=1$, $\alpha=0{,}1$), sans aucune stratégie programmée en face, jouent $1000$ parties de $100$ tours. Nous comparons une exploration constante ($\eps=0{,}1$) à une exploration décroissante ($\eps_n=\max(0{,}01\,;1/\sqrt n)$ à la $n$-ième partie), pour quatre valeurs de $\gamma$ et trente graines par réglage. Le tableau~\ref{tab:auto} donne le taux de coopération de la paire sur une partie finale jouée sans exploration.
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & $\gamma=0{,}5$ & $\gamma=0{,}8$ & $\gamma=0{,}9$ & $\gamma=0{,}95$\\
+\midrule
+Exploration constante, taux de coopération & 0\,\% & 0\,\% & 10\,\% & 12\,\%\\
+\quad paires ayant toutes deux appris Pavlov & 0 & 0 & 2 & 0\\
+Exploration décroissante, taux de coopération & 0\,\% & 8\,\% & 66\,\% & 62\,\%\\
+\quad paires ayant toutes deux appris Pavlov & 0 & 1 & 17 & 17\\
+\bottomrule
+\end{tabular}
+\caption{Deux agents de Q-learning opposés l'un à l'autre : taux de coopération moyen sur trente paires, et nombre de paires dont les deux tables correspondent à la stratégie Pavlov (coopérer après $CC$ et $DD$, trahir après $CD$ et $DC$).}
+\label{tab:auto}
+\end{table}
+
+Trois faits ressortent. La patience est nécessaire : en dessous de $\gamma=0{,}8$, les agents finissent presque toujours par se trahir mutuellement, ce qui est l'équilibre du jeu à un coup. Elle ne suffit pas : avec une exploration constante, la coopération reste rare même pour $\gamma=0{,}95$, alors qu'une exploration décroissante la fait apparaître dans environ deux paires sur trois. Notre interprétation est que, tant que l'autre joue au hasard un tour sur dix, aucun des deux ne peut compter sur une coopération durable. On retrouve le rôle de la suite $(\eps_i)$ étudié à la section~\ref{sec:bandit}. Enfin, lorsque la coopération s'installe, c'est le plus souvent sous la forme de Pavlov, que personne n'a programmée : dix-sept paires sur trente pour $\gamma=0{,}9$. La section~\ref{sec:markov} en donne une raison plausible, puisque Pavlov se rétablit seul après une erreur et que les explorations de l'autre agent se comportent comme des erreurs. Ce résultat va dans le sens du théorème récent de Bertrand, Duque, Calvano et Gidel~\cite{bertrand}, qui établissent des conditions sous lesquelles deux agents de Q-learning convergent vers Pavlov plutôt que vers la trahison mutuelle. Il reste variable d'une graine à l'autre, et un tiers des paires échoue encore dans le meilleur réglage.
+
+D'autres prolongements seraient naturels. On pourrait refaire l'expérience de la section~\ref{sec:protocole} avec un historique contenant des stratégies rancunières, pour vérifier que l'agent apprend alors à ne pas trahir le premier. On pourrait aussi faire varier la longueur $k$ de la mémoire : il y a $4^k$ états, de sorte qu'une mémoire longue distingue mieux les adversaires mais demande beaucoup plus d'expérience, comme les $81$ situations de la section~\ref{sec:pfc}. Enfin, le jeu admet une version à $N$ joueurs, le jeu du bien public, dans laquelle la riposte ne peut plus viser un seul tricheur ; la coopération y est plus difficile à maintenir.
+
+%=====================================================================
+\section{Conclusion}
+
+Le fil conducteur de ce travail est le compromis entre exploration et exploitation, que nous avons rencontré sous trois formes. Dans le bandit, il se règle par le choix de la suite $(\eps_i)$ : il faut explorer indéfiniment, mais de moins en moins. À Pierre-Feuille-Ciseaux, la même règle appliquée situation par situation suffit à exploiter un adversaire biaisé et conduit deux apprenants vers l'équilibre.
+
+Le dilemme du prisonnier a montré ce qui manquait à cet algorithme. En ne maximisant que son gain immédiat, il trahit à chaque tour et se prive des gains de la coopération. Le Q-learning corrige ce défaut en attribuant à chaque coup la valeur de ses conséquences, et le résultat qui nous paraît le plus net est l'accord entre le calcul et la simulation : contre tit-for-tat, l'agent apprend à trahir, à alterner ou à coopérer exactement selon que $\gamma$ est inférieur à $1/4$, compris entre $1/4$ et $2/3$, ou supérieur à $2/3$. Le calcul par chaîne de Markov a par ailleurs expliqué pourquoi tit-for-tat, vainqueur des tournois, tombe à $2{,}25$ dès la moindre erreur.
+
+Le test sur des adversaires inconnus est plus nuancé. Continuer d'apprendre pendant la partie améliore nettement l'agent, qui dépasse tit-for-tat sur nos stratégies nouvelles, mais l'habitude de trahir d'entrée, acquise dans une population indulgente, le condamne face aux stratégies rancunières du tournoi d'Axelrod. Un agent n'apprend que ce que la population dont il apprend lui a permis de voir. C'est la principale limite de notre approche, et le point que nous chercherions à corriger en premier.
+
+%=====================================================================
+\begin{thebibliography}{99}\small\setlength{\itemsep}{2pt}
+\bibitem{auer} P. Auer, N. Cesa-Bianchi, P. Fischer, « Finite-time analysis of the multiarmed bandit problem », \emph{Machine Learning}, 47, p.~235--256, 2002.
+\bibitem{axelrod80a} R. Axelrod, « Effective choice in the prisoner's dilemma », \emph{Journal of Conflict Resolution}, 24(1), p.~3--25, 1980.
+\bibitem{axelrod80b} R. Axelrod, « More effective choice in the prisoner's dilemma », \emph{Journal of Conflict Resolution}, 24(3), p.~379--403, 1980.
+\bibitem{axelrod84} R. Axelrod, \emph{The Evolution of Cooperation}, Basic Books, New York, 1984.
+\bibitem{axelrodhamilton} R. Axelrod, W. D. Hamilton, « The evolution of cooperation », \emph{Science}, 211(4489), p.~1390--1396, 1981.
+\bibitem{bertrand} Q. Bertrand, J. A. Duque, E. Calvano, G. Gidel, « Self-play Q-learners can provably collude in the iterated prisoner's dilemma », \emph{Proceedings of the 42nd International Conference on Machine Learning}, PMLR 267, p.~3952--3975, 2025.
+\bibitem{harper} M. Harper, V. Knight, M. Jones, G. Koutsovoulos, N. E. Glynatsi, O. Campbell, « Reinforcement learning produces dominant strategies for the iterated prisoner's dilemma », \emph{PLOS ONE}, 12(12), e0188046, 2017.
+\bibitem{knight} V. Knight et coll., « An open framework for the reproducible study of the iterated prisoner's dilemma », \emph{Journal of Open Research Software}, 4(1), 2016.
+\bibitem{lai} T. L. Lai, H. Robbins, « Asymptotically efficient adaptive allocation rules », \emph{Advances in Applied Mathematics}, 6(1), p.~4--22, 1985.
+\bibitem{molander} P. Molander, « The optimal level of generosity in a selfish, uncertain environment », \emph{Journal of Conflict Resolution}, 29(4), p.~611--618, 1985.
+\bibitem{norris} J. R. Norris, \emph{Markov Chains}, Cambridge University Press, 1997.
+\bibitem{nowak} M. Nowak, K. Sigmund, « A strategy of win-stay, lose-shift that outperforms tit-for-tat in the prisoner's dilemma game », \emph{Nature}, 364, p.~56--58, 1993.
+\bibitem{press} W. H. Press, F. J. Dyson, « Iterated prisoner's dilemma contains strategies that dominate any evolutionary opponent », \emph{Proceedings of the National Academy of Sciences}, 109(26), p.~10409--10413, 2012.
+\bibitem{sandholm} T. W. Sandholm, R. H. Crites, « Multiagent reinforcement learning in the iterated prisoner's dilemma », \emph{BioSystems}, 37(1--2), p.~147--166, 1996.
+\bibitem{stewart} A. J. Stewart, J. B. Plotkin, « Extortion and cooperation in the prisoner's dilemma », \emph{Proceedings of the National Academy of Sciences}, 109(26), p.~10134--10135, 2012.
+\bibitem{sutton} R. S. Sutton, A. G. Barto, \emph{Reinforcement Learning: An Introduction}, 2\textsuperscript{e} édition, MIT Press, 2018.
+\bibitem{watkins89} C. J. C. H. Watkins, \emph{Learning from Delayed Rewards}, thèse de doctorat, université de Cambridge, 1989.
+\bibitem{watkins} C. J. C. H. Watkins, P. Dayan, « Q-learning », \emph{Machine Learning}, 8(3--4), p.~279--292, 1992.
+\end{thebibliography}
+
+\end{document}
